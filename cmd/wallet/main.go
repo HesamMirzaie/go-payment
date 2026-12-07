@@ -18,7 +18,7 @@ func main() {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		logger.Info("health check", "remote", r.RemoteAddr)
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"status: "Ok"}` + "\n"))
+		w.Write([]byte(`{"status":"Ok"}` + "\n"))
 	})
 
 	srv := &http.Server{
