@@ -9,7 +9,6 @@ import (
 	"context"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const createAccount = `-- name: CreateAccount :one
@@ -49,7 +48,7 @@ SELECT id, owner_id, name, currency, normal_balance, created_at FROM accounts
 WHERE id = $1
 `
 
-func (q *Queries) GetAccount(ctx context.Context, id pgtype.UUID) (Account, error) {
+func (q *Queries) GetAccount(ctx context.Context, id uuid.UUID) (Account, error) {
 	row := q.db.QueryRow(ctx, getAccount, id)
 	var i Account
 	err := row.Scan(
@@ -68,7 +67,7 @@ SELECT account_id, name, currency, balance FROM account_balances
 WHERE account_id = $1
 `
 
-func (q *Queries) GetAccountBalance(ctx context.Context, accountID pgtype.UUID) (AccountBalance, error) {
+func (q *Queries) GetAccountBalance(ctx context.Context, accountID uuid.UUID) (AccountBalance, error) {
 	row := q.db.QueryRow(ctx, getAccountBalance, accountID)
 	var i AccountBalance
 	err := row.Scan(
@@ -86,7 +85,7 @@ WHERE owner_id = $1::uuid
 ORDER BY created_at, id
 `
 
-func (q *Queries) ListAccountsByOwner(ctx context.Context, ownerID pgtype.UUID) ([]Account, error) {
+func (q *Queries) ListAccountsByOwner(ctx context.Context, ownerID uuid.UUID) ([]Account, error) {
 	rows, err := q.db.Query(ctx, listAccountsByOwner, ownerID)
 	if err != nil {
 		return nil, err

@@ -8,7 +8,7 @@ package walletdb
 import (
 	"context"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 )
 
 const createEntry = `-- name: CreateEntry :one
@@ -18,8 +18,8 @@ RETURNING id, transaction_id, account_id, direction, amount, currency, created_a
 `
 
 type CreateEntryParams struct {
-	TransactionID pgtype.UUID    `json:"transaction_id"`
-	AccountID     pgtype.UUID    `json:"account_id"`
+	TransactionID uuid.UUID      `json:"transaction_id"`
+	AccountID     uuid.UUID      `json:"account_id"`
 	Direction     EntryDirection `json:"direction"`
 	Amount        int64          `json:"amount"`
 	Currency      string         `json:"currency"`
@@ -68,9 +68,9 @@ LIMIT $3
 `
 
 type ListEntriesByAccountParams struct {
-	AccountID pgtype.UUID `json:"account_id"`
-	BeforeID  int64       `json:"before_id"`
-	PageSize  int32       `json:"page_size"`
+	AccountID uuid.UUID `json:"account_id"`
+	BeforeID  int64     `json:"before_id"`
+	PageSize  int32     `json:"page_size"`
 }
 
 // Newest first, one page at a time; pass the last id you saw as before_id.

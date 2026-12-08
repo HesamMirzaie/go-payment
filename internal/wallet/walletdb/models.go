@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type EntryDirection string
@@ -65,7 +64,7 @@ func (e EntryDirection) Valid() bool {
 }
 
 type Account struct {
-	ID            pgtype.UUID    `json:"id"`
+	ID            uuid.UUID      `json:"id"`
 	OwnerID       *uuid.UUID     `json:"owner_id"`
 	Name          string         `json:"name"`
 	Currency      string         `json:"currency"`
@@ -74,16 +73,16 @@ type Account struct {
 }
 
 type AccountBalance struct {
-	AccountID pgtype.UUID `json:"account_id"`
-	Name      string      `json:"name"`
-	Currency  string      `json:"currency"`
-	Balance   int64       `json:"balance"`
+	AccountID uuid.UUID `json:"account_id"`
+	Name      string    `json:"name"`
+	Currency  string    `json:"currency"`
+	Balance   int64     `json:"balance"`
 }
 
 type Entry struct {
 	ID            int64          `json:"id"`
-	TransactionID pgtype.UUID    `json:"transaction_id"`
-	AccountID     pgtype.UUID    `json:"account_id"`
+	TransactionID uuid.UUID      `json:"transaction_id"`
+	AccountID     uuid.UUID      `json:"account_id"`
 	Direction     EntryDirection `json:"direction"`
 	Amount        int64          `json:"amount"`
 	Currency      string         `json:"currency"`
@@ -91,7 +90,7 @@ type Entry struct {
 }
 
 type Transaction struct {
-	ID          pgtype.UUID `json:"id"`
-	Description string      `json:"description"`
-	CreatedAt   time.Time   `json:"created_at"`
+	ID          uuid.UUID `json:"id"`
+	Description string    `json:"description"`
+	CreatedAt   time.Time `json:"created_at"`
 }

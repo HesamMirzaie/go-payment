@@ -10,6 +10,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/hesamMirzaie/go-payment/internal/platform/postgres"
 )
 
 type HealthResponse struct {
@@ -18,6 +20,18 @@ type HealthResponse struct {
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+
+	dsn := os.Getenv("WALLET_DATABASE_URL")
+	if dsn == "" {
+		dsn = "postgres://payments:payments@localhost:5433/wallet?sslmode=disable"
+	}
+
+	pool, err := postgres.NewPool(context.Background(), dsn)
+	if err != nil {
+		logger.Error("connect to postgres", "err", err)
+		os.Exit(1)
+	}
+	logger.Info("conntect to postgres", "max_conns", pool.Config().MaxConns)
 
 	healthHandler := func(w http.ResponseWriter, r *http.Request) {
 		logger.Info("health check", "remote", r.RemoteAddr)
@@ -32,8 +46,25 @@ func main() {
 		}
 	}
 
+	readyHandler := func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+
+		w.Header().Set("Content-Type", "application/json")
+
+		if err := pool.Ping(ctx); err != nil {
+			logger.Warn("not ready: database unreachable", "err", err)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"status":"unavailable"}` + "\n"))
+			return
+		}
+
+		w.Write([]byte(`{"status":"ready"}` + "\n"))
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthHandler)
+	mux.HandleFunc("GET /readyz", readyHandler)
 
 	srv := &http.Server{
 		Addr:              ":8081",
@@ -72,4 +103,7 @@ func main() {
 	}
 
 	logger.Info("server stopped")
+
+	pool.Close()
+	logger.Info("database pool closed")
 }
