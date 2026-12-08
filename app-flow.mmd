@@ -1,0 +1,38 @@
+flowchart TD
+    A[Start wallet service] --> B[Read WALLET_DATABASE_URL]
+    B --> C{URL configured?}
+    C -->|No| D[Use local PostgreSQL default]
+    C -->|Yes| E[Use configured URL]
+    D --> F[Create PostgreSQL pool]
+    E --> F
+    F --> G{Pool connected?}
+    G -->|No| H[Log error and exit]
+    G -->|Yes| I[Register HTTP routes]
+    I --> J[Start HTTP server on :8081]
+    J --> K{Incoming request}
+    K -->|GET /healthz| L[Return status: ok]
+    K -->|GET /readyz| M[Ping PostgreSQL with 2s timeout]
+    M --> N{Database responds?}
+    N -->|Yes| O[Return status: ready]
+    N -->|No| P[Return 503 unavailable]
+    K -->|Other route| Q[ServeMux default response]
+    J --> R{Interrupt or SIGTERM?}
+    R -->|No| K
+    R -->|Yes| S[Graceful HTTP shutdown, up to 10s]
+    S --> T[Close PostgreSQL pool]
+    T --> U[Exit]
+
+    subgraph storage["Wallet storage flow (called by wallet operations)"]
+        V[Caller invokes Store method] --> W{Operation}
+        W -->|Create or read account/balance| X[sqlc query via connection pool]
+        W -->|Post ledger transaction| Y[Begin SQL transaction]
+        Y --> Z[Insert transaction journal]
+        Z --> AA[Insert each debit/credit entry]
+        AA --> AB{All writes succeed?}
+        AB -->|No| AC[Rollback]
+        AB -->|Yes| AD[Commit]
+        AD --> AE{Deferred DB ledger checks pass?}
+        AE -->|No| AF[Commit rejected; rollback]
+        AE -->|Yes| AG[Return journal and entries]
+        X --> AH[Return result or wrapped error]
+    end

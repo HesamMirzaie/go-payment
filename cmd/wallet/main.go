@@ -18,6 +18,10 @@ type HealthResponse struct {
 	Status string `json:"status"`
 }
 
+type ReadyResponse struct {
+	Status string `json:"status"`
+}
+
 // main wires database access, HTTP endpoints, and signal-driven shutdown.
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
@@ -58,11 +62,15 @@ func main() {
 		if err := pool.Ping(ctx); err != nil {
 			logger.Warn("not ready: database unreachable", "err", err)
 			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"status":"unavailable"}` + "\n"))
+			if err := json.NewEncoder(w).Encode(ReadyResponse{Status: "unavailable"}); err != nil {
+				logger.Error("failed to encode readiness response", "err", err)
+			}
 			return
 		}
 
-		w.Write([]byte(`{"status":"ready"}` + "\n"))
+		if err := json.NewEncoder(w).Encode(ReadyResponse{Status: "ready"}); err != nil {
+			logger.Error("failed to encode readiness response", "err", err)
+		}
 	}
 
 	mux := http.NewServeMux()
