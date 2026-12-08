@@ -1,4 +1,5 @@
 version: "2"
+# Generate typed Go query code from the wallet schema and SQL statements.
 sql:
   - engine: postgresql
     schema: db/wallet/migrations

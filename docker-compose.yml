@@ -1,4 +1,5 @@
 services:
+  # PostgreSQL stores service databases and initializes them on first startup.
   postgres:
     image: docker-mirror.liara.ir/library/postgres:17-alpine
     container_name: payments-postgres
@@ -17,12 +18,14 @@ services:
       timeout: 3s
       retries: 10
 
+  # Redis provides an in-memory key-value service for application components.
   redis:
     image: docker-mirror.liara.ir/library/redis:8-alpine
     container_name: payments-redis
     ports:
       - "6379:6379"
 
+  # NATS provides messaging with JetStream enabled.
   nats:
     image: docker-mirror.liara.ir/library/nats:2.11-alpine
     container_name: payments-nats
@@ -31,5 +34,6 @@ services:
       - "4222:4222"
       - "8222:8222"
 
+# Persist PostgreSQL data across container restarts.
 volumes:
   pgdata:

@@ -18,6 +18,7 @@ type HealthResponse struct {
 	Status string `json:"status"`
 }
 
+// main wires database access, HTTP endpoints, and signal-driven shutdown.
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
@@ -33,6 +34,7 @@ func main() {
 	}
 	logger.Info("conntect to postgres", "max_conns", pool.Config().MaxConns)
 
+	// Liveness endpoint confirms the HTTP service is running.
 	healthHandler := func(w http.ResponseWriter, r *http.Request) {
 		logger.Info("health check", "remote", r.RemoteAddr)
 
@@ -46,6 +48,7 @@ func main() {
 		}
 	}
 
+	// Readiness endpoint checks that the database can serve requests.
 	readyHandler := func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()

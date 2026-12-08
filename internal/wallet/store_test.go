@@ -12,6 +12,8 @@ import (
 	"github.com/hesamMirzaie/go-payment/internal/wallet"
 )
 
+// Test database helpers create resources and report setup failures through testing.T.
+// newStore connects to the integration-test database and registers pool cleanup.
 func newStore(t *testing.T) *wallet.Store {
 	t.Helper()
 	dsn := os.Getenv("WALLET_TEST_DATABASE_URL")
@@ -20,12 +22,13 @@ func newStore(t *testing.T) *wallet.Store {
 	}
 	pool, err := postgres.NewPool(t.Context(), dsn)
 	if err != nil {
-		t.Fatal("connect: %v", err)
+		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(pool.Close)
 	return wallet.NewStore(pool)
 }
 
+// newAccount creates a USD account and returns its ID for a store test.
 func newAccount(t *testing.T, s *wallet.Store, name string, side wallet.Direction) uuid.UUID {
 	t.Helper()
 	acc, err := s.CreateAccount(t.Context(), wallet.NewAccount{
@@ -40,6 +43,7 @@ func newAccount(t *testing.T, s *wallet.Store, name string, side wallet.Directio
 	return uuid.UUID(acc.ID)
 }
 
+// balance reads an account balance and fails the test if the lookup errors.
 func balance(t *testing.T, s *wallet.Store, id uuid.UUID) int64 {
 	t.Helper()
 	b, err := s.Balance(t.Context(), id)
@@ -49,6 +53,8 @@ func balance(t *testing.T, s *wallet.Store, id uuid.UUID) int64 {
 	return b.Balance
 }
 
+// Transaction posting tests cover successful storage and rejection of invalid ledgers.
+// TestPostTransaction checks that a balanced posting is stored and queryable.
 func TestPostTransaction(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
@@ -70,7 +76,7 @@ func TestPostTransaction(t *testing.T) {
 		t.Errorf("bank balance = %d, want 5000", got)
 	}
 
-	if got := balance(t, s, bank); got != 5000 {
+	if got := balance(t, s, alice); got != 5000 {
 		t.Errorf("alice balance = %d, want 5000", got)
 	}
 
@@ -83,6 +89,7 @@ func TestPostTransaction(t *testing.T) {
 	}
 }
 
+// TestPostTransactionRejectUnBalanced checks that unbalanced postings are rejected atomically.
 func TestPostTransactionRejectUnBalanced(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
@@ -108,10 +115,12 @@ func TestPostTransactionRejectUnBalanced(t *testing.T) {
 	}
 
 	if got := balance(t, s, bob); got != 0 {
-		t.Errorf("alice balance = %d, want 0", got)
+		t.Errorf("bob balance = %d, want 0", got)
 	}
 }
 
+// Account lookup tests cover not-found behavior.
+// TestAccountNoFound checks that looking up an unknown account returns the not-found error.
 func TestAccountNoFound(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)

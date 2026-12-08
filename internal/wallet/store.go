@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// Public wallet types expose the database models and account creation inputs.
 type (
 	Account        = walletdb.Account
 	AccountBalance = walletdb.AccountBalance
@@ -21,22 +22,27 @@ type (
 	Direction      = walletdb.EntryDirection
 )
 
+// Debit and Credit are the ledger's supported entry directions.
 const (
 	Debit  = walletdb.EntryDirectionDebit
 	Credit = walletdb.EntryDirectionCredit
 )
 
+// ErrAccountNotFound identifies account and balance lookups with no matching account.
 var ErrAccountNotFound = errors.New("wallet: account not found")
 
+// Store provides wallet operations using PostgreSQL.
 type Store struct {
 	pool *pgxpool.Pool
 	q    *walletdb.Queries
 }
 
+// NewStore creates a wallet store backed by the given PostgreSQL connection pool.
 func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool, q: walletdb.New(pool)}
 }
 
+// CreateAccount persists a new account and wraps any database error with context.
 func (s *Store) CreateAccount(ctx context.Context, a NewAccount) (Account, error) {
 	acc, err := s.q.CreateAccount(ctx, a)
 	if err != nil {
@@ -45,6 +51,7 @@ func (s *Store) CreateAccount(ctx context.Context, a NewAccount) (Account, error
 	return acc, nil
 }
 
+// Account retrieves an account by ID, returning ErrAccountNotFound when absent.
 func (s *Store) Account(ctx context.Context, id uuid.UUID) (Account, error) {
 	acc, err := s.q.GetAccount(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -56,6 +63,7 @@ func (s *Store) Account(ctx context.Context, id uuid.UUID) (Account, error) {
 	return acc, nil
 }
 
+// Balance retrieves the current calculated balance for an account.
 func (s *Store) Balance(ctx context.Context, id uuid.UUID) (AccountBalance, error) {
 	balance, err := s.q.GetAccountBalance(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -67,6 +75,7 @@ func (s *Store) Balance(ctx context.Context, id uuid.UUID) (AccountBalance, erro
 	return balance, nil
 }
 
+// Entries lists an account's ledger entries newest first, using before as the paging cursor.
 func (s *Store) Entries(ctx context.Context, id uuid.UUID, before int64, limit int32) ([]Entry, error) {
 	if before <= 0 {
 		before = math.MaxInt64
