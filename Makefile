@@ -11,8 +11,8 @@ migrate-down:
 migrate-version:
 	@$(MIGRATE) version
 migrate-new:
-	@test -n "$(name)" || (echo "usage: make migrate-new name=add_something" && exit 1)
-	migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
+	@if "$(name)"=="" (echo usage: make migrate-new name=add_something ^& exit /b 1)
+	@migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
 
 .PHONY: generate
 generate:

@@ -15,6 +15,7 @@ import (
 	"github.com/hesamMirzaie/go-payment/internal/platform/httpx"
 	"github.com/hesamMirzaie/go-payment/internal/platform/logging"
 	"github.com/hesamMirzaie/go-payment/internal/platform/postgres"
+	"github.com/hesamMirzaie/go-payment/internal/wallet"
 )
 
 type HealthResponse struct {
@@ -77,6 +78,10 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthHandler)
 	mux.HandleFunc("GET /readyz", readyHandler)
+
+	// The wallet API, and a JSON 404 for everything else
+	svc := wallet.NewService(wallet.NewStore(pool))
+	wallet.NewHandler(svc).Register(mux)
 	mux.HandleFunc("/", httpx.NotFound)
 
 	srv := &http.Server{
