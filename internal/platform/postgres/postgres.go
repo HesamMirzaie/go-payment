@@ -8,15 +8,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// NewPool parses the connection string, configures a pool, and verifies connectivity.
-func NewPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+// NewPool creates a connection pool of up to maxConns connections to the
+// database at dsn, and checks that the database is reachable before returning it.
+func NewPool(ctx context.Context, dsn string, maxConns int32) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: parse dsn: %w", err)
 	}
 
-	cfg.MinConns = 2
-	cfg.MaxConns = 10
+	cfg.MinConns = min(2, maxConns)
+	cfg.MaxConns = maxConns
 
 	cfg.MaxConnLifetime = time.Hour
 	cfg.MaxConnLifetimeJitter = 5 * time.Minute

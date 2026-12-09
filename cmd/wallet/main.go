@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -11,6 +11,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hesamMirzaie/go-payment/internal/platform/config"
+	"github.com/hesamMirzaie/go-payment/internal/platform/httpx"
+	"github.com/hesamMirzaie/go-payment/internal/platform/logging"
 	"github.com/hesamMirzaie/go-payment/internal/platform/postgres"
 )
 
@@ -22,16 +25,29 @@ type ReadyResponse struct {
 	Status string `json:"status"`
 }
 
-// main wires database access, HTTP endpoints, and signal-driven shutdown.
-func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+// version is stamped at build time: go build -ldflags "-X main.version=v1.2.3".
+var version = "dev"
 
-	dsn := os.Getenv("WALLET_DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres://payments:payments@localhost:5433/wallet?sslmode=disable"
+func main() {
+	cfg, err := loadConfig(config.New(os.LookupEnv))
+	if err != nil {
+		// There's no logger yet: its settings are part of the configuration.
+		fmt.Fprintln(os.Stderr, "wallet:", err)
+		os.Exit(2)
 	}
 
-	pool, err := postgres.NewPool(context.Background(), dsn)
+	logger := logging.New(os.Stdout, logging.Options{
+		Service: "wallet",
+		Version: version,
+		Level:   cfg.LogLevel,
+		Format:  cfg.LogFormat,
+	})
+
+	// Code that logs through the slog package functions gets our logger too.
+	slog.SetDefault(logger)
+	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
+
+	pool, err := postgres.NewPool(context.Background(), cfg.DatabaseURL, int32(cfg.DBMaxConns))
 	if err != nil {
 		logger.Error("connect to postgres", "err", err)
 		os.Exit(1)
@@ -40,16 +56,9 @@ func main() {
 
 	// Liveness endpoint confirms the HTTP service is running.
 	healthHandler := func(w http.ResponseWriter, r *http.Request) {
-		logger.Info("health check", "remote", r.RemoteAddr)
-
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-
-		if err := json.NewEncoder(w).Encode(HealthResponse{
+		httpx.WriteJSON(w, r, http.StatusOK, HealthResponse{
 			Status: "ok",
-		}); err != nil {
-			logger.Error("failed to encode health response", "err", err)
-		}
+		})
 	}
 
 	// Readiness endpoint checks that the database can serve requests.
@@ -59,28 +68,24 @@ func main() {
 
 		w.Header().Set("Content-Type", "application/json")
 
-		if err := pool.Ping(ctx); err != nil {
-			logger.Warn("not ready: database unreachable", "err", err)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			if err := json.NewEncoder(w).Encode(ReadyResponse{Status: "unavailable"}); err != nil {
-				logger.Error("failed to encode readiness response", "err", err)
-			}
+		if err = pool.Ping(ctx); err != nil {
+			logger.WarnContext(ctx, "not ready: database unreachable", "err", err)
+			httpx.WriteJSON(w, r, http.StatusServiceUnavailable, ReadyResponse{Status: "unavailable"})
 			return
 		}
-
-		if err := json.NewEncoder(w).Encode(ReadyResponse{Status: "ready"}); err != nil {
-			logger.Error("failed to encode readiness response", "err", err)
-		}
+		httpx.WriteJSON(w, r, http.StatusOK, ReadyResponse{Status: "ready"})
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthHandler)
 	mux.HandleFunc("GET /readyz", readyHandler)
+	mux.HandleFunc("/", httpx.NotFound)
 
 	srv := &http.Server{
-		Addr:              ":8081",
-		Handler:           mux,
+		Addr:              cfg.HTTPAddr,
+		Handler:           httpx.Chain(mux, httpx.RequestID, httpx.AccessLog(logger), httpx.Recover(logger)),
 		ReadHeaderTimeout: 5 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 
 	ctx, stop := signal.NotifyContext(
@@ -105,7 +110,7 @@ func main() {
 
 	shutdownCtx, cancel := context.WithTimeout(
 		context.Background(),
-		10*time.Second,
+		cfg.ShutdownTimeout,
 	)
 	defer cancel()
 

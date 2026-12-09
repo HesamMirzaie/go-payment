@@ -23,3 +23,13 @@ export WALLET_TEST_DATABASE_URL
 
 test:
 	@go test -count=1 $(TESTFLAGS) ./...
+
+
+.PHONY: run-wallet
+
+#run the wallet service against the local database, stamped with a git version.
+VERSION ?= $(shell git describe --always --dirty)
+
+run-wallet:
+	@go build -ldflags "-X main.version=$(VERSION)" -o bin/wallet.exe ./cmd/wallet
+	@set "WALLET_DATABASE_URL=$(DB_URL)" && bin\wallet.exe
