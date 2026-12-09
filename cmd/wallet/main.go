@@ -52,7 +52,7 @@ func main() {
 		logger.Error("connect to postgres", "err", err)
 		os.Exit(1)
 	}
-	logger.Info("conntect to postgres", "max_conns", pool.Config().MaxConns)
+	logger.Info("connect to postgres", "max_conns", pool.Config().MaxConns)
 
 	// Liveness endpoint confirms the HTTP service is running.
 	healthHandler := func(w http.ResponseWriter, r *http.Request) {
@@ -65,8 +65,6 @@ func main() {
 	readyHandler := func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-
-		w.Header().Set("Content-Type", "application/json")
 
 		if err = pool.Ping(ctx); err != nil {
 			logger.WarnContext(ctx, "not ready: database unreachable", "err", err)
