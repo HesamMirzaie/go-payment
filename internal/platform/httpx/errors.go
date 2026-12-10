@@ -14,6 +14,7 @@ import (
 type errorBody struct {
 	Error errorDetail `json:"error"`
 }
+
 type errorDetail struct {
 	Code      string            `json:"code"`
 	Message   string            `json:"message"`
@@ -27,11 +28,14 @@ type errorDetail struct {
 func classify(err error) (int, string) {
 	var reqErr *requestError
 	var valErr *apperr.ValidationError
+	var ruleErr *apperr.RuleError
 	switch {
 	case errors.As(err, &reqErr):
 		return reqErr.status, reqErr.code
 	case errors.As(err, &valErr):
 		return http.StatusUnprocessableEntity, "invalid_input"
+	case errors.As(err, &ruleErr):
+		return http.StatusUnprocessableEntity, ruleErr.Code
 	case errors.Is(err, apperr.ErrNotFound):
 		return http.StatusNotFound, "not_found"
 	case errors.Is(err, apperr.ErrConflict):
@@ -56,6 +60,7 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	writeError(w, r, status, d)
 }
+
 func writeError(w http.ResponseWriter, r *http.Request, status int, d errorDetail) {
 	d.RequestID = RequestIDFrom(r.Context())
 	// A struct of strings always encodes, so there's no error to handle.

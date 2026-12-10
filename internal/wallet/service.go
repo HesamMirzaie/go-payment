@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
-
 	"github.com/hesamMirzaie/go-payment/internal/platform/apperr"
 )
 
@@ -17,8 +17,9 @@ import (
 // we hold at our bank, one account per currency.
 const SettlementAccount = "settlement"
 
-// MaxAmount caps a single deposit, in minor units: a million dollar, or a
-// million euros. It catches typos, and keep sum far from overflowing.
+// MaxAmount caps a single deposit or transfer, in minor units: a million
+// dollars, or a million euros. It catches typos, and keeps sums far from
+// overflowing.
 const MaxAmount = 100_000_000
 
 // ErrWalletNotFound is returned when there's no wallet with the given ID.
@@ -46,15 +47,16 @@ func NewService(store *Store) *Service {
 // currencyCode matches the shape of an ISO 4217 code, like USD or EUR.
 var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
 
-func (s *Service) CreateWallet(ctx context.Context, ownerId, currency string) (Account, error) {
+// CreateWallet opens a wallet for an owner, in one currency. An owner can
+// have one wallet per currency.
+func (s *Service) CreateWallet(ctx context.Context, ownerID, currency string) (Account, error) {
 	var v apperr.ValidationError
-	owner, err := uuid.Parse(ownerId)
+	owner, err := uuid.Parse(ownerID)
 	if err != nil || owner == uuid.Nil {
 		v.Add("owner_id", "must be a UUID")
 	}
-
 	if !currencyCode.MatchString(currency) {
-		v.Add("cuurency", "must be a three-letter ISO 4217 code, like USD")
+		v.Add("currency", "must be a three-letter ISO 4217 code, like USD")
 	}
 	if err := v.Err(); err != nil {
 		return Account{}, err
@@ -66,7 +68,6 @@ func (s *Service) CreateWallet(ctx context.Context, ownerId, currency string) (A
 		v.Add("currency", "unsupported currency")
 		return Account{}, v.Err()
 	}
-
 	if err != nil {
 		return Account{}, err
 	}
@@ -88,7 +89,7 @@ func (s *Service) CreateWallet(ctx context.Context, ownerId, currency string) (A
 func (s *Service) Wallet(ctx context.Context, id uuid.UUID) (Account, error) {
 	acc, err := s.store.Account(ctx, id)
 	if errors.Is(err, ErrAccountNotFound) || (err == nil && acc.Kind != KindWallet) {
-		//System accounts are ours: to a client, they don't exist.
+		// System accounts are ours: to a client, they don't exist.
 		return Account{}, ErrWalletNotFound
 	}
 	return acc, err
@@ -105,19 +106,16 @@ func (s *Service) Balance(ctx context.Context, id uuid.UUID) (AccountBalance, er
 // Deposit adds money from outside to a wallet. It posts a balanced
 // transaction: a debit to the settlement account, which now holds the money
 // at our bank, and a credit to the wallet, which now owes it to the customer.
-func (s *Service) Deposit(ctx context.Context, walletId uuid.UUID, amount Money) (Transaction, error) {
+func (s *Service) Deposit(ctx context.Context, walletID uuid.UUID, amount Money) (Transaction, error) {
 	var v apperr.ValidationError
-	switch {
-	case amount.Amount <= 0:
-		v.Add("amount", "must be a positive numver of minor units, like 1050 for 10.50")
-	case amount.Amount > MaxAmount:
-		v.Add("amount", fmt.Sprintf("must be at most %d", MaxAmount))
-	}
+	checkAmount(&v, amount.Amount)
 
-	w, err := s.Wallet(ctx, walletId)
+	w, err := s.Wallet(ctx, walletID)
 	if err != nil {
 		return Transaction{}, err
 	}
+	// The client must say which currency it means, so 500 can never quietly
+	// become 500 yen in a dollar wallet.
 	if amount.Currency != w.Currency {
 		v.Add("currency", "must match the wallet's currency, "+w.Currency)
 	}
@@ -127,17 +125,95 @@ func (s *Service) Deposit(ctx context.Context, walletId uuid.UUID, amount Money)
 
 	settlement, err := s.store.SystemAccount(ctx, SettlementAccount, w.Currency)
 	if err != nil {
-		//%v, not %w: a missing settlement account is our bug, so the client
-		// must get a 500, not 404
+		// %v, not %w: a missing settlement account is our bug, so the client
+		// must get a 500, not a 404.
 		return Transaction{}, fmt.Errorf("settlement account for %s: %v", w.Currency, err)
 	}
 	return s.store.PostTransaction(ctx, NewTransaction{
 		Description: "deposit",
-		Posting: []Posting{
+		Postings: []Posting{
 			{AccountID: settlement.ID, Direction: Debit, Amount: amount.Amount, Currency: w.Currency},
 			{AccountID: w.ID, Direction: Credit, Amount: amount.Amount, Currency: w.Currency},
 		},
 	})
+}
+
+// checkAmount records a problem in v if amount can't be moved: money moves in
+// positive amounts, up to MaxAmount at a time.
+func checkAmount(v *apperr.ValidationError, amount int64) {
+	switch {
+	case amount <= 0:
+		v.Add("amount", "must be a positive number of minor units, like 1050 for 10.50")
+	case amount > MaxAmount:
+		v.Add("amount", fmt.Sprintf("must be at most %d", MaxAmount))
+	}
+}
+
+// A Transfer is money that moved from one wallet to another.
+type Transfer struct {
+	TransactionID uuid.UUID
+	From, To      uuid.UUID
+	Amount        Money
+	CreatedAt     time.Time
+}
+
+// Transfer moves money between two wallets in the same currency, as one
+// balanced transaction: a debit to the sender, a credit to the receiver.
+func (s *Service) Transfer(ctx context.Context, fromID, toID string, amount Money) (Transfer, error) {
+	var v apperr.ValidationError
+	checkAmount(&v, amount.Amount)
+	from, err := s.walletField(ctx, &v, "from", fromID)
+	if err != nil {
+		return Transfer{}, err
+	}
+	to, err := s.walletField(ctx, &v, "to", toID)
+	if err != nil {
+		return Transfer{}, err
+	}
+
+	// Compare the wallets only when both exist.
+	if from.ID != uuid.Nil && to.ID != uuid.Nil {
+		switch {
+		case from.ID == to.ID:
+			v.Add("to", "must be a different wallet")
+		case to.Currency != from.Currency:
+			v.Add("to", "must be a "+from.Currency+" wallet, like from")
+		case amount.Currency != from.Currency:
+			v.Add("currency", "must match the wallets' currency, "+from.Currency)
+		}
+	}
+	if err := v.Err(); err != nil {
+		return Transfer{}, err
+	}
+
+	tx, err := s.store.Transfer(ctx, from.ID, to.ID, amount.Amount, amount.Currency)
+	if err != nil {
+		return Transfer{}, err
+	}
+	return Transfer{
+		TransactionID: tx.ID,
+		From:          from.ID,
+		To:            to.ID,
+		Amount:        amount,
+		CreatedAt:     tx.CreatedAt,
+	}, nil
+}
+
+// walletField loads the wallet that a request field names. A malformed or
+// unknown ID is a problem with that field, recorded in v: only unexpected
+// errors are returned.
+func (s *Service) walletField(ctx context.Context, v *apperr.ValidationError, field, id string) (Account, error) {
+	wid, err := uuid.Parse(id)
+	if err != nil {
+		v.Add(field, "must be a wallet ID")
+		return Account{}, nil
+	}
+	w, err := s.Wallet(ctx, wid)
+	if errors.Is(err, ErrWalletNotFound) {
+		v.Add(field, "no such wallet")
+		return Account{}, nil
+	}
+	return w, err
 }
 
 // Page sizes for listing entries.
@@ -155,7 +231,7 @@ type EntryPage struct {
 
 // Entries returns a page of a wallet's entries. An empty cursor starts at the
 // newest entry.
-func (s *Service) Entries(ctx context.Context, walletId uuid.UUID, cursor string, limit int) (EntryPage, error) {
+func (s *Service) Entries(ctx context.Context, walletID uuid.UUID, cursor string, limit int) (EntryPage, error) {
 	var v apperr.ValidationError
 	if limit < 1 || limit > MaxPageSize {
 		v.Add("limit", fmt.Sprintf("must be between 1 and %d", MaxPageSize))
@@ -167,24 +243,21 @@ func (s *Service) Entries(ctx context.Context, walletId uuid.UUID, cursor string
 	if err := v.Err(); err != nil {
 		return EntryPage{}, err
 	}
-
-	if _, err := s.Wallet(ctx, walletId); err != nil {
+	if _, err := s.Wallet(ctx, walletID); err != nil {
 		return EntryPage{}, err
 	}
 
-	// Fetch one entry more than the page holds. If it comes back, there's\
-	//another page, and we know without counting anything.
-	entries, err := s.store.Entries(ctx, walletId, before, int32(limit+1))
+	// Fetch one entry more than the page holds. If it comes back, there's
+	// another page, and we know without counting anything.
+	entries, err := s.store.Entries(ctx, walletID, before, int32(limit+1))
 	if err != nil {
 		return EntryPage{}, err
 	}
-
 	page := EntryPage{Entries: entries}
 	if len(entries) > limit {
 		page.Entries = entries[:limit]
 		page.NextCursor = encodeCursor(entries[limit-1].ID)
 	}
-
 	return page, nil
 }
 
@@ -194,6 +267,7 @@ func (s *Service) Entries(ctx context.Context, walletId uuid.UUID, cursor string
 func encodeCursor(id int64) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(id, 10)))
 }
+
 func decodeCursor(cursor string) (int64, error) {
 	if cursor == "" {
 		return 0, nil // the first page
@@ -202,11 +276,5 @@ func decodeCursor(cursor string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	id, err := strconv.ParseInt(string(b), 10, 64)
-	// Only the one cursor we'd write for an ID: base64 has more than one
-	// spelling for the same bytes, and ParseInt takes a +, or leading zeros.
-	if err != nil || id <= 0 || encodeCursor(id) != cursor {
-		return 0, errors.New("invalid cursor")
-	}
-	return id, nil
+	return strconv.ParseInt(string(b), 10, 64)
 }

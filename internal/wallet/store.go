@@ -1,3 +1,4 @@
+// Package wallet is the wallet service: accounts, balances and the ledger.
 package wallet
 
 import (
@@ -7,7 +8,6 @@ import (
 	"math"
 
 	"github.com/google/uuid"
-
 	"github.com/hesamMirzaie/go-payment/internal/platform/apperr"
 	"github.com/hesamMirzaie/go-payment/internal/wallet/walletdb"
 	"github.com/jackc/pgx/v5"
@@ -15,7 +15,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Public wallet types expose the database models and account creation inputs.
+// The generated models double as our domain types for now. The aliases mean
+// callers only ever import package wallet, never walletdb.
 type (
 	Account        = walletdb.Account
 	AccountBalance = walletdb.AccountBalance
@@ -25,7 +26,6 @@ type (
 	Kind           = walletdb.AccountKind
 )
 
-// Debit and Credit are the ledger's supported entry directions.
 const (
 	Debit  = walletdb.EntryDirectionDebit
 	Credit = walletdb.EntryDirectionCredit
@@ -39,34 +39,34 @@ const (
 var ErrAccountNotFound = fmt.Errorf("account %w", apperr.ErrNotFound)
 
 // ErrAccountExists is returned when an account would break a uniqueness rule:
-// one wallet per owner and currency, one system account per name and currency
+// one wallet per owner and currency, one system account per name and currency.
 var ErrAccountExists = fmt.Errorf("%w: account already exists", apperr.ErrConflict)
 
-// Store provides wallet operations using PostgreSQL.
+// Store is the wallet's data access layer, often called a repository. It wraps
+// the sqlc queries, and owns database transactions.
 type Store struct {
 	pool *pgxpool.Pool
 	q    *walletdb.Queries
 }
 
-// NewStore creates a wallet store backed by the given PostgreSQL connection pool.
+// NewStore returns a Store that runs its queries on pool.
 func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{pool: pool, q: walletdb.New(pool)}
 }
 
-// CreateAccount persists a new account and wraps any database error with context.
+// CreateAccount opens a new account. OwnerID is nil for system accounts.
 func (s *Store) CreateAccount(ctx context.Context, a NewAccount) (Account, error) {
 	acc, err := s.q.CreateAccount(ctx, a)
 	if isUniqueViolation(err) {
 		return Account{}, ErrAccountExists
 	}
-
 	if err != nil {
-		return Account{}, fmt.Errorf("create Account: %w", err)
+		return Account{}, fmt.Errorf("create account: %w", err)
 	}
 	return acc, nil
 }
 
-// Account retrieves an account by ID, returning ErrAccountNotFound when absent.
+// Account returns the account with the given id.
 func (s *Store) Account(ctx context.Context, id uuid.UUID) (Account, error) {
 	acc, err := s.q.GetAccount(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -91,19 +91,21 @@ func (s *Store) SystemAccount(ctx context.Context, name, currency string) (Accou
 	return acc, nil
 }
 
-// Balance retrieves the current calculated balance for an account.
+// Balance returns an account's balance, derived from its entries by the
+// account_balances view. Amounts are minor units of the account's currency.
 func (s *Store) Balance(ctx context.Context, id uuid.UUID) (AccountBalance, error) {
-	balance, err := s.q.GetAccountBalance(ctx, id)
+	b, err := s.q.GetAccountBalance(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AccountBalance{}, ErrAccountNotFound
 	}
 	if err != nil {
 		return AccountBalance{}, fmt.Errorf("get balance %s: %w", id, err)
 	}
-	return balance, nil
+	return b, nil
 }
 
-// Entries lists an account's ledger entries newest first, using before as the paging cursor.
+// Entries returns a page of an account's entries, newest first. Pass 0 as
+// before for the first page, then the id of the last entry you received.
 func (s *Store) Entries(ctx context.Context, id uuid.UUID, before int64, limit int32) ([]Entry, error) {
 	if before <= 0 {
 		before = math.MaxInt64
@@ -119,8 +121,8 @@ func (s *Store) Entries(ctx context.Context, id uuid.UUID, before int64, limit i
 	return entries, nil
 }
 
-// isUniqueViolation report whether err is Postgres rejection a duplicate.
+// isUniqueViolation reports whether err is Postgres rejecting a duplicate.
 func isUniqueViolation(err error) bool {
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
-	return ok && pgErr.Code == "23505" //unique_violation
+	return ok && pgErr.Code == "23505" // unique_violation
 }

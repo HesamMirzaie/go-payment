@@ -21,12 +21,14 @@ func newAPI(t *testing.T) http.Handler {
 	return mux
 }
 
+// call sends one request to api, and returns the recorded response.
 func call(api http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	rr := httptest.NewRecorder()
 	api.ServeHTTP(rr, httptest.NewRequest(method, path, strings.NewReader(body)))
 	return rr
 }
 
+// decode reads a JSON response into a T, the way a client would.
 func decode[T any](t *testing.T, rr *httptest.ResponseRecorder) T {
 	t.Helper()
 	var v T
@@ -36,8 +38,7 @@ func decode[T any](t *testing.T, rr *httptest.ResponseRecorder) T {
 	return v
 }
 
-// The parts of our response the tests look at.
-
+// The parts of our responses the tests look at.
 type (
 	walletJSON struct {
 		ID string `json:"id"`
@@ -77,7 +78,7 @@ func TestCreateWallet(t *testing.T) {
 	api := newAPI(t)
 	owner := uuid.NewString()
 
-	// The rows run in orders: the duplicate needs the wallet from the first.
+	// The rows run in order: the duplicate needs the wallet from the first.
 	tests := []struct {
 		name   string
 		body   string
@@ -89,7 +90,7 @@ func TestCreateWallet(t *testing.T) {
 		{"another currency", walletBody(owner, "JPY"), 201, ""},
 		{"lowercase currency", walletBody(owner, "usd"), 422, "invalid_input"},
 		{"unsupported currency", walletBody(owner, "XYZ"), 422, "invalid_input"},
-		{"unsupported currency", walletBody("alice", "USD"), 422, "invalid_input"},
+		{"owner not a UUID", walletBody("alice", "USD"), 422, "invalid_input"},
 		{"unknown field", `{"currency": "USD", "balance": 100}`, 400, "bad_request"},
 	}
 	for _, tt := range tests {
@@ -110,6 +111,7 @@ func TestDeposit(t *testing.T) {
 	t.Parallel()
 	api := newAPI(t)
 	id := createWallet(t, api, "USD")
+
 	tests := []struct {
 		name   string
 		wallet string
@@ -134,6 +136,7 @@ func TestDeposit(t *testing.T) {
 			}
 		})
 	}
+
 	// Only the first deposit was valid, so only it may have moved money.
 	rr := call(api, "GET", "/v1/wallets/"+id+"/balance", "")
 	if got := decode[balanceJSON](t, rr).Balance; got != (wallet.Money{Amount: 2500, Currency: "USD"}) {
@@ -179,6 +182,7 @@ func TestEntriesRejectsBadQueries(t *testing.T) {
 	t.Parallel()
 	api := newAPI(t)
 	id := createWallet(t, api, "USD")
+
 	for _, query := range []string{"limit=0", "limit=101", "limit=ten", "cursor=not-a-cursor"} {
 		t.Run(query, func(t *testing.T) {
 			rr := call(api, "GET", "/v1/wallets/"+id+"/entries?"+query, "")
@@ -186,5 +190,52 @@ func TestEntriesRejectsBadQueries(t *testing.T) {
 				t.Errorf("status = %d, want 422: %s", rr.Code, rr.Body)
 			}
 		})
+	}
+}
+
+func TestTransferEndpoint(t *testing.T) {
+	t.Parallel()
+	api := newAPI(t)
+	alice, bob, euros := createWallet(t, api, "USD"), createWallet(t, api, "USD"), createWallet(t, api, "EUR")
+	if rr := call(api, "POST", "/v1/wallets/"+alice+"/deposits", `{"amount": 1000, "currency": "USD"}`); rr.Code != http.StatusCreated {
+		t.Fatalf("deposit: status %d: %s", rr.Code, rr.Body)
+	}
+
+	// The rows run in order: the second transfer needs the money the first one spent.
+	tests := []struct {
+		name     string
+		from, to string
+		amount   int64
+		currency string
+		status   int
+		code     string
+	}{
+		{"transferred", alice, bob, 600, "USD", 201, ""},
+		{"insufficient funds", alice, bob, 600, "USD", 422, "insufficient_funds"},
+		{"to the same wallet", alice, alice, 100, "USD", 422, "invalid_input"},
+		{"to another currency", alice, euros, 100, "USD", 422, "invalid_input"},
+		{"wrong currency", alice, bob, 100, "EUR", 422, "invalid_input"},
+		{"unknown wallet", alice, uuid.NewString(), 100, "USD", 422, "invalid_input"},
+		{"zero", alice, bob, 0, "USD", 422, "invalid_input"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"from": %q, "to": %q, "amount": %d, "currency": %q}`, tt.from, tt.to, tt.amount, tt.currency)
+			rr := call(api, "POST", "/v1/transfers", body)
+			if rr.Code != tt.status {
+				t.Fatalf("status = %d, want %d: %s", rr.Code, tt.status, rr.Body)
+			}
+			if got := decode[errorJSON](t, rr).Error.Code; got != tt.code {
+				t.Errorf("code = %q, want %q", got, tt.code)
+			}
+		})
+	}
+
+	// Six dollars moved, exactly once.
+	for id, want := range map[string]int64{alice: 400, bob: 600} {
+		rr := call(api, "GET", "/v1/wallets/"+id+"/balance", "")
+		if got := decode[balanceJSON](t, rr).Balance.Amount; got != want {
+			t.Errorf("balance of %s = %d, want %d", id, got, want)
+		}
 	}
 }

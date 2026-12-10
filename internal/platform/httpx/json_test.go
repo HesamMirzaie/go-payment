@@ -38,6 +38,7 @@ func TestDecodeJSON(t *testing.T) {
 			})
 			rr := httptest.NewRecorder()
 			h.ServeHTTP(rr, httptest.NewRequest("POST", "/", strings.NewReader(tt.body)))
+
 			if rr.Code != tt.status {
 				t.Fatalf("status = %d, want %d: %s", rr.Code, tt.status, rr.Body)
 			}

@@ -14,22 +14,21 @@ migrate-new:
 	@if "$(name)"=="" (echo usage: make migrate-new name=add_something ^& exit /b 1)
 	@migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
 
-.PHONY: generate
+.PHONY: generate test
+# Regenerate the Go code for every service's SQL queries.
 generate:
 	@sqlc generate
-
+# Integration tests use the local Docker Postgres. Without this URL they skip.
 WALLET_TEST_DATABASE_URL ?= postgres://payments:payments@localhost:5433/wallet?sslmode=disable
 export WALLET_TEST_DATABASE_URL
-
+# Run part of the suite with PKGS=./internal/wallet TESTFLAGS='-run Transfer'.
+PKGS ?= ./...
 test:
-	@go test -count=1 $(TESTFLAGS) ./...
-
+	@go test -count=1 $(TESTFLAGS) $(PKGS)
 
 .PHONY: run-wallet
-
-#run the wallet service against the local database, stamped with a git version.
+# Run the wallet service against the local database, stamped with a git version.
 VERSION ?= $(shell git describe --always --dirty)
-
 run-wallet:
-	@go build -ldflags "-X main.version=$(VERSION)" -o bin/wallet.exe ./cmd/wallet
-	@set "WALLET_DATABASE_URL=$(DB_URL)" && bin\wallet.exe
+	@go build -ldflags "-X main.version=$(VERSION)" -o bin/wallet ./cmd/wallet
+	@WALLET_DATABASE_URL="$(DB_URL)" ./bin/wallet

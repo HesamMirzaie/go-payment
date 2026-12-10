@@ -30,15 +30,16 @@ func loadConfig(env *config.Env) (Config, error) {
 		DatabaseURL:     env.Required("WALLET_DATABASE_URL"),
 		DBMaxConns:      env.Int("WALLET_DB_MAX_CONNS", 10),
 	}
+
 	// Text logs for humans in development, JSON for log collectors in production.
 	format := "text"
 	if c.Env == "production" {
 		format = "json"
 	}
 	c.LogFormat = env.OneOf("LOG_FORMAT", format, "text", "json")
+
 	if c.DBMaxConns < 1 || c.DBMaxConns > 100 {
 		env.Invalid("WALLET_DB_MAX_CONNS", "must be between 1 and 100")
 	}
-
 	return c, env.Err()
 }

@@ -5,15 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
-	"runtime/debug"
 	"strings"
 )
 
 // maxBodyBytes caps request bodies. Our requests are tiny, and the cap stops a
 // client from making us read a huge body into memory.
 const maxBodyBytes = 1 << 20 // 1 MiB
+
 // WriteJSON sends v as JSON with the given status. It encodes v before writing
 // anything, so an encoding bug becomes a clean 500 instead of half a response.
 func WriteJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
@@ -24,6 +23,7 @@ func WriteJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 	}
 	writeBody(w, status, body)
 }
+
 func writeBody(w http.ResponseWriter, status int, body []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -54,6 +54,7 @@ type requestError struct {
 }
 
 func (e *requestError) Error() string { return e.msg }
+
 func badRequest(msg string) error {
 	return &requestError{http.StatusBadRequest, "bad_request", msg}
 }
@@ -80,32 +81,5 @@ func decodeError(err error) error {
 		return &requestError{http.StatusRequestEntityTooLarge, "body_too_large", msg}
 	default:
 		return badRequest("invalid JSON body")
-	}
-}
-
-// Recover turns a panic in a handler into a 500 JSON error, and logs it with
-// its stack trace.
-func Recover(logger *slog.Logger) Middleware {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			defer func() {
-				v := recover()
-				if v == nil {
-					return
-				}
-				if v == http.ErrAbortHandler {
-					panic(v) // a deliberate abort: let net/http handle it
-				}
-				logger.ErrorContext(r.Context(), "panic recovered",
-					"panic", v,
-					"stack", string(debug.Stack()),
-				)
-				writeError(w, r, http.StatusInternalServerError, errorDetail{
-					Code:    "internal",
-					Message: "internal server error",
-				})
-			}()
-			next.ServeHTTP(w, r)
-		})
 	}
 }

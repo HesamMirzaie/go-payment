@@ -23,15 +23,13 @@ func TestEnvReportsEveryProblem(t *testing.T) {
 	if port != 8080 || timeout != 5*time.Second {
 		t.Errorf("got port %d and timeout %s, want the defaults", port, timeout)
 	}
-
 	err := env.Err()
 	if err == nil {
-		t.Fatalf("want and error, got nil")
+		t.Fatal("want an error, got nil")
 	}
-
 	for _, key := range []string{"PORT", "MODE", "NAME"} {
 		if !strings.Contains(err.Error(), key+":") {
-			t.Fatalf("error doesn't mention %s:\n%v", key, err)
+			t.Errorf("error doesn't mention %s:\n%v", key, err)
 		}
 	}
 }

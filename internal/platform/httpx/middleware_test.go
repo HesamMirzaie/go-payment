@@ -33,6 +33,7 @@ func TestRequestID(t *testing.T) {
 			req.Header.Set(httpx.RequestIDHeader, tt.header)
 			rr := httptest.NewRecorder()
 			h.ServeHTTP(rr, req)
+
 			got := rr.Header().Get(httpx.RequestIDHeader)
 			if got == "" || got != seen {
 				t.Fatalf("response ID %q, handler saw %q: want the same, non-empty ID", got, seen)
@@ -48,15 +49,18 @@ func TestRequestID(t *testing.T) {
 func newLogger(buf *bytes.Buffer) *slog.Logger {
 	return logging.New(buf, logging.Options{Service: "test", Format: "json"})
 }
+
 func TestAccessLog(t *testing.T) {
 	var buf bytes.Buffer
 	h := httpx.Chain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTeapot)
 		w.Write([]byte("short and stout"))
 	}), httpx.RequestID, httpx.AccessLog(newLogger(&buf)))
+
 	req := httptest.NewRequest("GET", "/teapot", nil)
 	req.Header.Set(httpx.RequestIDHeader, "req-1")
 	h.ServeHTTP(httptest.NewRecorder(), req)
+
 	var line map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &line); err != nil {
 		t.Fatalf("want one JSON log line, got %q: %v", buf.String(), err)
@@ -71,13 +75,16 @@ func TestAccessLog(t *testing.T) {
 		}
 	}
 }
+
 func TestRecover(t *testing.T) {
 	var buf bytes.Buffer
 	h := httpx.Chain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		panic("something broke")
 	}), httpx.RequestID, httpx.Recover(newLogger(&buf)))
+
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest("GET", "/", nil))
+
 	if rr.Code != http.StatusInternalServerError {
 		t.Errorf("status = %d, want 500", rr.Code)
 	}
@@ -89,6 +96,7 @@ func TestRecover(t *testing.T) {
 		t.Errorf("panic not logged: %s", buf.String())
 	}
 }
+
 func TestChainOrder(t *testing.T) {
 	var order []string
 	mark := func(name string) httpx.Middleware {
@@ -101,6 +109,7 @@ func TestChainOrder(t *testing.T) {
 	}
 	h := httpx.Chain(http.NotFoundHandler(), mark("first"), mark("second"), mark("third"))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+
 	if want := []string{"first", "second", "third"}; !slices.Equal(order, want) {
 		t.Errorf("order = %v, want %v", order, want)
 	}

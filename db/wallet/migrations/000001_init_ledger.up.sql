@@ -1,4 +1,5 @@
 BEGIN;
+
 -- Debit or credit: the two sides of every entry.
 CREATE TYPE entry_direction AS ENUM ('debit', 'credit');
 
@@ -36,6 +37,7 @@ CREATE TABLE entries (
     -- an entry's currency must match its account's currency
     FOREIGN KEY (account_id, currency) REFERENCES accounts (id, currency)
 );
+
 -- Postgres does not index foreign keys for us.
 CREATE INDEX entries_transaction_id_idx ON entries (transaction_id);
 CREATE INDEX entries_account_id_idx ON entries (account_id);
@@ -52,10 +54,12 @@ BEGIN
     ELSE
         tx_id := NEW.transaction_id;
     END IF;
+
     IF NOT EXISTS (SELECT 1 FROM entries WHERE transaction_id = tx_id) THEN
         RAISE EXCEPTION 'transaction % has no entries', tx_id
             USING ERRCODE = 'check_violation';
     END IF;
+
     IF EXISTS (
         SELECT 1
         FROM entries
@@ -66,19 +70,21 @@ BEGIN
         RAISE EXCEPTION 'transaction % is not balanced', tx_id
             USING ERRCODE = 'check_violation';
     END IF;
+
     RETURN NULL;
 END;
 $$;
+
 CREATE CONSTRAINT TRIGGER transactions_balanced
     AFTER INSERT ON transactions
     DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION check_transaction_balanced();
+
 CREATE CONSTRAINT TRIGGER entries_balanced
     AFTER INSERT ON entries
     DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION check_transaction_balanced();
 
-    
 -- The ledger is append-only: mistakes are fixed with a reversing transaction.
 CREATE FUNCTION forbid_ledger_changes() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -87,13 +93,14 @@ BEGIN
         USING ERRCODE = 'restrict_violation';
 END;
 $$;
+
 CREATE TRIGGER transactions_append_only
     BEFORE UPDATE OR DELETE ON transactions
     FOR EACH ROW EXECUTE FUNCTION forbid_ledger_changes();
+
 CREATE TRIGGER entries_append_only
     BEFORE UPDATE OR DELETE ON entries
     FOR EACH ROW EXECUTE FUNCTION forbid_ledger_changes();
-
 
 -- Balances are derived from entries, never stored.
 CREATE VIEW account_balances AS
@@ -107,4 +114,5 @@ SELECT
 FROM accounts a
 LEFT JOIN entries e ON e.account_id = a.id
 GROUP BY a.id;
+
 COMMIT;

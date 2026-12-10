@@ -33,4 +33,5 @@ ON CONFLICT (name, currency) WHERE kind = 'system' DO NOTHING;
 -- directly, and replaces the index on account_id alone.
 CREATE INDEX entries_account_id_id_idx ON entries (account_id, id);
 DROP INDEX entries_account_id_idx;
+
 COMMIT;

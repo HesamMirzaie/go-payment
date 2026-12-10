@@ -6,14 +6,13 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
-
 	"github.com/hesamMirzaie/go-payment/internal/platform/postgres"
 	"github.com/hesamMirzaie/go-payment/internal/wallet"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Test database helpers create resources and report setup failures through testing.T.
-// newStore connects to the integration-test database and registers pool cleanup.
+// newStore connects to the database in WALLET_TEST_DATABASE_URL. Without it the
+// test is skipped, so go test ./... still passes on a machine without Docker.
 func newStore(t *testing.T) *wallet.Store {
 	t.Helper()
 	dsn := os.Getenv("WALLET_TEST_DATABASE_URL")
@@ -39,14 +38,13 @@ func newAccount(t *testing.T, s *wallet.Store, name string, side wallet.Directio
 		Currency:      "USD",
 		NormalBalance: side,
 	})
-
 	if err != nil {
 		t.Fatalf("create account %s: %v", name, err)
 	}
-	return uuid.UUID(acc.ID)
+	return acc.ID
 }
 
-// balance reads an account balance and fails the test if the lookup errors.
+// balance returns an account's current balance in cents.
 func balance(t *testing.T, s *wallet.Store, id uuid.UUID) int64 {
 	t.Helper()
 	b, err := s.Balance(t.Context(), id)
@@ -56,8 +54,6 @@ func balance(t *testing.T, s *wallet.Store, id uuid.UUID) int64 {
 	return b.Balance
 }
 
-// Transaction posting tests cover successful storage and rejection of invalid ledgers.
-// TestPostTransaction checks that a balanced posting is stored and queryable.
 func TestPostTransaction(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
@@ -65,8 +61,8 @@ func TestPostTransaction(t *testing.T) {
 	alice := newAccount(t, s, "alice", wallet.Credit)
 
 	tx, err := s.PostTransaction(t.Context(), wallet.NewTransaction{
-		Description: "alice deposit $50",
-		Posting: []wallet.Posting{
+		Description: "alice deposits $50",
+		Postings: []wallet.Posting{
 			{AccountID: bank, Direction: wallet.Debit, Amount: 5000, Currency: "USD"},
 			{AccountID: alice, Direction: wallet.Credit, Amount: 5000, Currency: "USD"},
 		},
@@ -78,7 +74,6 @@ func TestPostTransaction(t *testing.T) {
 	if got := balance(t, s, bank); got != 5000 {
 		t.Errorf("bank balance = %d, want 5000", got)
 	}
-
 	if got := balance(t, s, alice); got != 5000 {
 		t.Errorf("alice balance = %d, want 5000", got)
 	}
@@ -88,20 +83,20 @@ func TestPostTransaction(t *testing.T) {
 		t.Fatalf("entries: %v", err)
 	}
 	if len(entries) != 1 || entries[0].TransactionID != tx.ID {
-		t.Errorf("alice has %d entries, want 1 in transactions %s", len(entries), tx.ID)
+		t.Errorf("alice has %d entries, want 1 in transaction %s", len(entries), tx.ID)
 	}
 }
 
-// TestPostTransactionRejectUnBalanced checks that unbalanced postings are rejected atomically.
-func TestPostTransactionRejectUnBalanced(t *testing.T) {
+func TestPostTransactionRejectsUnbalanced(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
 	alice := newAccount(t, s, "alice", wallet.Credit)
 	bob := newAccount(t, s, "bob", wallet.Credit)
 
+	// Alice pays $20, but Bob only receives $15: five dollars would vanish.
 	_, err := s.PostTransaction(t.Context(), wallet.NewTransaction{
 		Description: "alice pays bob $20",
-		Posting: []wallet.Posting{
+		Postings: []wallet.Posting{
 			{AccountID: alice, Direction: wallet.Debit, Amount: 2000, Currency: "USD"},
 			{AccountID: bob, Direction: wallet.Credit, Amount: 1500, Currency: "USD"},
 		},
@@ -113,18 +108,16 @@ func TestPostTransactionRejectUnBalanced(t *testing.T) {
 	}
 	t.Logf("rejected by Postgres: %s", pgErr.Message)
 
+	// Atomic: the entries inserted before the failed commit were rolled back too.
 	if got := balance(t, s, alice); got != 0 {
 		t.Errorf("alice balance = %d, want 0", got)
 	}
-
 	if got := balance(t, s, bob); got != 0 {
 		t.Errorf("bob balance = %d, want 0", got)
 	}
 }
 
-// Account lookup tests cover not-found behavior.
-// TestAccountNoFound checks that looking up an unknown account returns the not-found error.
-func TestAccountNoFound(t *testing.T) {
+func TestAccountNotFound(t *testing.T) {
 	t.Parallel()
 	s := newStore(t)
 
