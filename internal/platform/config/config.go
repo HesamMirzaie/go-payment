@@ -54,6 +54,9 @@ func (e *Env) String(key, def string) string {
 	return def
 }
 
+// Lookup returns a variable's trimmed value and whether it is set and non-empty.
+func (e *Env) Lookup(key string) (string, bool) { return e.get(key) }
+
 // Required returns the variable's value, and records a problem if it is unset.
 func (e *Env) Required(key string) string {
 	v, ok := e.get(key)
