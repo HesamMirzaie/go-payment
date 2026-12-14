@@ -22,9 +22,14 @@ type Config struct {
 // loadConfig reads the configuration. Everything has a sensible default except
 // secrets, and every missing or invalid variable is reported at once.
 func loadConfig(env *config.Env) (Config, error) {
+	// Railway and other platforms inject PORT; WALLET_HTTP_ADDR overrides it.
+	defaultAddr := ":8081"
+	if p, ok := env.Lookup("PORT"); ok {
+		defaultAddr = ":" + p
+	}
 	c := Config{
 		Env:             env.OneOf("APP_ENV", "development", "development", "production"),
-		HTTPAddr:        env.String("WALLET_HTTP_ADDR", ":8081"),
+		HTTPAddr:        env.String("WALLET_HTTP_ADDR", defaultAddr),
 		ShutdownTimeout: env.Duration("WALLET_SHUTDOWN_TIMEOUT", 10*time.Second),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
 		DatabaseURL:     env.Required("WALLET_DATABASE_URL"),

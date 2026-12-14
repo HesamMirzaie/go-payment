@@ -11,9 +11,11 @@ import (
 	"syscall"
 	"time"
 
+	walletdb "github.com/hesamMirzaie/go-payment/db/wallet"
 	"github.com/hesamMirzaie/go-payment/internal/platform/config"
 	"github.com/hesamMirzaie/go-payment/internal/platform/httpx"
 	"github.com/hesamMirzaie/go-payment/internal/platform/logging"
+	"github.com/hesamMirzaie/go-payment/internal/platform/migrate"
 	"github.com/hesamMirzaie/go-payment/internal/platform/postgres"
 	"github.com/hesamMirzaie/go-payment/internal/wallet"
 )
@@ -44,6 +46,11 @@ func main() {
 		os.Exit(1)
 	}
 	logger.Info("connected to postgres", "max_conns", pool.Config().MaxConns)
+
+	if err := migrate.Up(context.Background(), pool, walletdb.Migrations, "migrations"); err != nil {
+		logger.Error("run migrations", "err", err)
+		os.Exit(1)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
